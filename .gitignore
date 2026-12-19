@@ -1,0 +1,14 @@
+.gradle/
+build/
+bin/
+run/
+out/
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+*.jar
+!gradle/wrapper/gradle-wrapper.jar
+*.bak*

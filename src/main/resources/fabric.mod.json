@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "id": "discmaker",
+  "version": "${version}",
+  "name": "Custom Disc Maker",
+  "description": "Turns a YouTube link, a song name or an audio file from your PC into a CustomDiscs music disc or goat horn: downloads the audio, compresses it to MP3 under the server's size limit, uploads it to a file host (Filebin or your own) and sends /cd download and /customdisc create for you. Numpad 9 opens the menu. Client-only; the server needs the CustomDiscs plugin.",
+  "authors": [
+    "Custom Disc Maker contributors"
+  ],
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "dev.discmaker.client.DiscMakerClient"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.20.1",
+    "minecraft": "~26.3",
+    "java": ">=25",
+    "fabric-api": "*"
+  },
+  "contact": {
+    "homepage": "https://github.com/voksed/custom-disc-maker",
+    "sources": "https://github.com/voksed/custom-disc-maker",
+    "issues": "https://github.com/voksed/custom-disc-maker/issues"
+  },
+  "icon": "assets/discmaker/icon.png"
+}
