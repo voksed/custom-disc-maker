@@ -23,7 +23,7 @@ import java.util.regex.Pattern;
  */
 final class Hosts {
 
-    static final List<String> ALL = List.of("filebin", "custom");
+    static final List<String> ALL = List.of("lain", "filebin", "custom");
 
     private Hosts() {
     }
@@ -31,6 +31,7 @@ final class Hosts {
     static String label(String host) {
         return switch (host) {
             case "custom" -> "Свой";
+            case "lain" -> "Lain";
             default -> "Filebin";
         };
     }
@@ -68,6 +69,7 @@ final class Hosts {
             throws Exception {
         return switch (host) {
             case "custom" -> withRetries("свой хост", 2, stage, cancel, () -> custom(mp3, fileName));
+            case "lain" -> withRetries("Lain", 4, stage, cancel, () -> lain(mp3, fileName));
             // Filebin answers 507 ("storage full") on and off: uploads seconds apart alternate between
             // 507 and success, so it is retried with pauses (about 1.5 minutes in all)
             default -> withRetries("Filebin", 8, stage, cancel, () -> filebin(mp3, fileName));
@@ -110,6 +112,18 @@ final class Hosts {
         if (b.length() > 120) b = b.substring(0, 120) + "...";
         return new DiscError(status == 507 ? DiscError.Code.DM_401 : DiscError.Code.DM_403,
                 name + " HTTP " + status + (b.isEmpty() ? "" : " " + b));
+    }
+
+    // --- pomf2.lain.la: direct links that any program can download (the /music plugin rejects Filebin) ---
+
+    private static String lain(Path mp3, String fileName) throws Exception {
+        HttpResponse<String> resp = multipart("https://pomf2.lain.la/upload.php", List.of(), "files[]", mp3, fileName,
+                List.of());
+        String body = resp.body() == null ? "" : resp.body();
+        if (resp.statusCode() / 100 != 2) throw httpError("Lain", resp.statusCode(), body);
+        Matcher m = Pattern.compile("\"url\"\\s*:\\s*\"([^\"]+)\"").matcher(body);
+        if (!m.find()) throw httpError("Lain", resp.statusCode(), body);
+        return m.group(1).replace("\\/", "/");
     }
 
     // --- Filebin ---

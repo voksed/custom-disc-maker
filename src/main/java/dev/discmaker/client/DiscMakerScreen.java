@@ -3,6 +3,7 @@ package dev.discmaker.client;
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.discmaker.core.DiscNames;
 import net.minecraft.ChatFormatting;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
@@ -96,17 +97,45 @@ public class DiscMakerScreen extends Screen {
                 .build());
 
         create = addRenderableWidget(Button.builder(Component.literal("Создать"), b -> startJob())
-                .bounds(x, 100, w - 216, 20)
+                .bounds(x, 100, w - (DiscSettings.music() ? 280 : 216), 20)
                 .tooltip(Tooltip.create(Component.literal("Сделать пластинку или козий рог (Enter)")))
                 .build());
+        if (DiscSettings.music()) {
+            addRenderableWidget(Button.builder(forLabel(), b -> {
+                        DiscSettings.forClient = !DiscSettings.forClient;
+                        DiscSettings.save();
+                        b.setMessage(forLabel());
+                    })
+                    .bounds(x + w - 276, 100, 60, 20)
+                    .tooltip(Tooltip.create(Component.literal(
+                            "В какую вкладку библиотеки попадёт новый трек: «Моё» или «Клиенты».\n"
+                                    + "Перенести потом можно стрелкой в библиотеке")))
+                    .build());
+            addRenderableWidget(Button.builder(Component.literal("Библиотека"), b -> openLibrary())
+                    .bounds(x + w - 80, 20, 80, 18)
+                    .tooltip(Tooltip.create(Component.literal("Ваша библиотека /music: вкладки «Моё» и «Клиенты»")))
+                    .build());
+        }
         copiesButton = addRenderableWidget(Button.builder(copiesLabel(), b -> {
+                    if (DiscSettings.music()) {
+                        DiscSettings.source = switch (DiscSettings.source) {
+                            case "auto" -> "youtube";
+                            case "youtube" -> "yandex";
+                            default -> "auto";
+                        };
+                        DiscSettings.save();
+                        b.setMessage(copiesLabel());
+                        return;
+                    }
                     boolean back = minecraft.hasShiftDown();
                     savedCopies = back ? (savedCopies <= 1 ? MAX_COPIES : savedCopies - 1)
                             : (savedCopies >= MAX_COPIES ? 1 : savedCopies + 1);
                     b.setMessage(copiesLabel());
                 })
                 .bounds(x + w - 212, 100, 60, 20)
-                .tooltip(Tooltip.create(Component.literal(
+                .tooltip(Tooltip.create(Component.literal(DiscSettings.music()
+                        ? "Где искать песню по названию:\nАвто — YouTube, а если он не работает (РФ) — Яндекс Музыка\n"
+                        + "YouTube — только YouTube\nЯндекс — только Яндекс Музыка\nСсылки и файлы работают при любом выборе" :
                         "Сколько одинаковых пластинок записать (Shift+клик — меньше).\n"
                                 + "После каждой возьмите в руку следующую пустую пластинку")))
                 .build());
@@ -132,8 +161,8 @@ public class DiscMakerScreen extends Screen {
                 })
                 .bounds(x + w - 80, 100, 80, 20)
                 .tooltip(Tooltip.create(Component.literal(
-                        "Когда пластинка готова, мод сам отправит /cd download, дождётся ответа сервера "
-                                + "и запишет пластинку, как только вы возьмёте её в руку")))
+                        "Когда трек готов, мод сам отправит его на сервер и откроет библиотеку "
+                                + "(или, на старом плагине, сам запишет пластинку в руке)")))
                 .build());
         cancel = addRenderableWidget(Button.builder(Component.literal("Отмена"), b -> DiscJob.cancel())
                 .bounds(x, 100, w, 20).build());
@@ -153,12 +182,12 @@ public class DiscMakerScreen extends Screen {
         int by = 210;
         sendDownload = addRenderableWidget(Button.builder(Component.literal("1. Загрузить"), b -> send(true))
                 .bounds(x, by, third, 20)
-                .tooltip(Tooltip.create(Component.literal("Отправить на сервер /cd download ...")))
+                .tooltip(Tooltip.create(Component.literal("Отправить трек на сервер")))
                 .build());
         sendCreate = addRenderableWidget(Button.builder(Component.literal("2. Записать"), b -> send(false))
                 .bounds(x + third + 4, by, third, 20)
                 .tooltip(Tooltip.create(Component.literal(
-                        "Отправить /customdisc create ...\nВозьмите в руку пластинку или козий рог перед нажатием")))
+                        "Записать: с /music открывает библиотеку\nВозьмите в руку пластинку или козий рог")))
                 .build());
         copy = addRenderableWidget(Button.builder(Component.literal("Копировать"), b -> copyCommands())
                 .bounds(x + 2 * (third + 4), by, w - 2 * (third + 4), 20)
@@ -179,12 +208,34 @@ public class DiscMakerScreen extends Screen {
     }
 
     private static Component copiesLabel() {
+        if (DiscSettings.music()) {
+            return Component.literal(switch (DiscSettings.source) {
+                case "youtube" -> "YouTube";
+                case "yandex" -> "Яндекс";
+                default -> "Авто";
+            }).withStyle(DiscSettings.source.equals("auto") ? ChatFormatting.WHITE : ChatFormatting.AQUA);
+        }
         return Component.literal("Копий: " + savedCopies)
                 .withStyle(savedCopies > 1 ? ChatFormatting.AQUA : ChatFormatting.WHITE);
     }
 
     private static Component hostLabel() {
         return Component.literal("Хост: " + Hosts.label(DiscSettings.host));
+    }
+
+    private static Component forLabel() {
+        return Component.literal(DiscSettings.forClient ? "Клиенту" : "Себе")
+                .withStyle(DiscSettings.forClient ? ChatFormatting.AQUA : ChatFormatting.WHITE);
+    }
+
+    private void openLibrary() {
+        net.minecraft.network.chat.ClickEvent e = AutoSender.library != null ? AutoSender.library
+                : LibraryOpener.load(DiscSettings.libraryOpener);
+        if (e == null) {
+            flash("Загрузите один трек — после этого кнопка «Библиотека» заработает");
+            return;
+        }
+        click(e);
     }
 
     private static Component autoLabel() {
@@ -256,9 +307,17 @@ public class DiscMakerScreen extends Screen {
     private void send(boolean download) {
         DiscJob.Disc d = current();
         if (d == null || minecraft.player == null) return;
+        if (!download && DiscSettings.music()) {
+            openLibrary();
+            return;
+        }
         String cmd = download ? d.downloadCommand() : d.createCommand();
         minecraft.player.connection.sendCommand(cmd);
         if (!download) DiscJob.deleteFromFilebin(d);
+        if (DiscSettings.music()) {
+            flash("Отправлено: /music upload — дождитесь ответа сервера");
+            return;
+        }
         flash(download ? "Отправлено: /cd download — дождитесь ответа сервера, затем шаг 2"
                 : "Отправлено: /customdisc create");
     }
@@ -266,7 +325,7 @@ public class DiscMakerScreen extends Screen {
     private void copyCommands() {
         DiscJob.Disc d = current();
         if (d == null) return;
-        minecraft.keyboardHandler.setClipboard("/" + d.downloadCommand() + "\n/" + d.createCommand());
+        minecraft.keyboardHandler.setClipboard("/" + d.downloadCommand() + (DiscSettings.music() ? "" : "\n/" + d.createCommand()));
         flash("Команды скопированы");
     }
 
@@ -365,13 +424,18 @@ public class DiscMakerScreen extends Screen {
         DiscJob.Disc d = current();
         if (d != null) {
             int ry = 160;
+            if (d.bitrate() == 0) {
+                ry = wrap(g, "«" + d.title() + "»  ·  Яндекс Музыка" + (d.durationSec() > 0 ? ", " + DiscJob.formatTime(d.durationSec()) : ""),
+                        x, ry, w, 0xFF55FF55) + 2;
+            } else
             ry = wrap(g, "«" + d.title() + "»  ·  " + d.fileName() + "  ·  "
                     + (d.cached() ? "уже на сервере, " : "")
                     + String.format("%.2f МБ, %d кбит/с, %s", d.sizeMb(), d.bitrate(), DiscJob.formatTime(d.durationSec())),
                     x, ry, w, d.cached() ? 0xFF55FFFF : 0xFF55FF55) + 2;
             ry = wrap(g, "/" + d.downloadCommand(), x, ry, w, 0xFFB0B0B0);
-            wrap(g, "/" + d.createCommand(), x, ry, w, 0xFFB0B0B0);
-            g.text(font, "Перед шагом 2 возьмите в руку пластинку или козий рог", x, 234, 0xFF909090);
+            if (!DiscSettings.music()) wrap(g, "/" + d.createCommand(), x, ry, w, 0xFFB0B0B0);
+            g.text(font, DiscSettings.music() ? "Шаг 2 откроет библиотеку: возьмите пластинку или рог и нажмите на трек"
+                    : "Перед шагом 2 возьмите в руку пластинку или козий рог", x, 234, 0xFF909090);
             if (historyShown.size() > 1 && height > 270) g.text(font, "Недавние:", x, 246, 0xFFE0E0E0);
         }
 
@@ -410,5 +474,11 @@ public class DiscMakerScreen extends Screen {
     @Override
     public boolean isPauseScreen() {
         return false;
+    }
+
+    /** Runs a server chat button (e.g. "[Открыть библиотеку]") as if it was clicked. */
+    static void click(net.minecraft.network.chat.ClickEvent e) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player != null) defaultHandleGameClickEvent(e, mc, null);
     }
 }

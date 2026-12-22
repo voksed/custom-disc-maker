@@ -12,7 +12,11 @@ import java.util.Properties;
 /** config/discmaker/settings.properties */
 public final class DiscSettings {
 
-    public static int maxSizeMb = 6;
+    public static int maxSizeMb = 8;
+    /** New /music tracks go to the "Клиенты" tab of the library instead of "Моё". */
+    public static boolean forClient = false;
+    /** How the server's library window is opened: "cmd:<command>" or "custom:<id>|<snbt payload>". */
+    public static String libraryOpener = "";
     /** Send /cd download and /customdisc create by itself when a disc is ready. */
     public static boolean autoSend = true;
     /** "bin" = https://filebin.net/<bin> (as in the original script), "file" = https://filebin.net/<bin>/<file>.mp3 */
@@ -20,7 +24,11 @@ public final class DiscSettings {
     /** Bring every disc to the same loudness (ffmpeg loudnorm). */
     public static boolean normalize = true;
     /** filebin / custom: where the MP3 is uploaded for the server. */
-    public static String host = "filebin";
+    public static String host = "lain";
+    /** music = /music upload (new plugin with a library), customdisc = /cd download + /customdisc create. */
+    public static String command = "music";
+    /** Where a song NAME is looked up with /music: auto (YouTube, or Yandex Music where YouTube does not work), youtube, yandex. */
+    public static String source = "auto";
     /** none / filebin / custom: where to upload when the main host keeps failing. */
     public static String backupHost = "none";
     /** Own file host, see {@link Hosts}. */
@@ -68,13 +76,21 @@ public final class DiscSettings {
             DiscMakerClient.LOG.warn("Could not read settings", e);
         }
         try {
-            maxSizeMb = Math.max(1, Integer.parseInt(p.getProperty("max_size_mb", "6").trim()));
+            maxSizeMb = Math.max(1, Integer.parseInt(p.getProperty("max_size_mb", "8").trim()));
+            // VanillaBox's /music takes files up to 8 MB (the old plugin took 6)
+            if (!p.containsKey("for_client") && maxSizeMb == 6) maxSizeMb = 8;
         } catch (NumberFormatException e) {
-            maxSizeMb = 6;
+            maxSizeMb = 8;
         }
         autoSend = !p.getProperty("auto_send", "true").trim().equalsIgnoreCase("false");
         normalize = !p.getProperty("normalize", "true").trim().equalsIgnoreCase("false");
-        host = oneOf(p.getProperty("host", "filebin"), Hosts.ALL, "filebin");
+        host = oneOf(p.getProperty("host", "lain"), Hosts.ALL, "lain");
+        // settings from before /music: the new plugin rejects Filebin links (they give it a web page)
+        if (!p.containsKey("command") && host.equals("filebin")) host = "lain";
+        source = oneOf(p.getProperty("source", "auto"), java.util.List.of("auto", "youtube", "yandex"), "auto");
+        forClient = p.getProperty("for_client", "false").trim().equalsIgnoreCase("true");
+        libraryOpener = p.getProperty("library_opener", "").trim();
+        command = oneOf(p.getProperty("command", "music"), java.util.List.of("music", "customdisc"), "music");
         java.util.List<String> backups = new java.util.ArrayList<>(Hosts.ALL);
         backups.add("none");
         backupHost = oneOf(p.getProperty("backup_host", "none"), backups, "none");
@@ -100,6 +116,10 @@ public final class DiscSettings {
         save();
     }
 
+    public static boolean music() {
+        return command.equals("music");
+    }
+
     private static String oneOf(String value, java.util.List<String> allowed, String def) {
         String v = value == null ? "" : value.trim();
         for (String a : allowed) if (a.equalsIgnoreCase(v)) return a;
@@ -114,6 +134,8 @@ public final class DiscSettings {
     public static void save() {
         Properties p = new Properties();
         p.setProperty("max_size_mb", String.valueOf(maxSizeMb));
+        p.setProperty("for_client", String.valueOf(forClient));
+        p.setProperty("library_opener", libraryOpener);
         p.setProperty("link", link);
         p.setProperty("auto_send", String.valueOf(autoSend));
         p.setProperty("normalize", String.valueOf(normalize));
@@ -133,14 +155,22 @@ public final class DiscSettings {
         p.setProperty("node", node);
         p.setProperty("cookies_browser", cookiesBrowser);
         p.setProperty("ytdlp_args", ytdlpExtra);
+        p.setProperty("command", command);
+        p.setProperty("source", source);
         try (Writer w = Files.newBufferedWriter(file(), StandardCharsets.UTF_8)) {
             p.store(w, """
                     Custom Disc Maker
-                     max_size_mb - size limit of the MP3 (the server plugin limit)
+                     max_size_mb - size limit of the MP3 (the server plugin limit; /music on VanillaBox: 8)
+                     for_client - true: new tracks go to the "Клиенты" tab of the library
+                     library_opener - filled by the mod: how the server's library window is opened
                      auto_send - true: send both server commands automatically when the disc is ready
                      normalize - true: every disc gets the same loudness (no more too quiet / too loud discs)
-                     host - filebin / custom: where the MP3 is uploaded (also the "Хост" button)
-                     backup_host - none / filebin / custom: used when the main host keeps failing
+                     command - music: /music upload <link> <title> (the server library, write by clicking a track)
+                            customdisc: the old /cd download + /customdisc create
+                     source - auto / youtube / yandex: where a song NAME is searched with /music
+                            (auto = YouTube, or Yandex Music when YouTube does not work, e.g. in Russia)
+                     host - lain / filebin / custom: where the MP3 is uploaded (also the "Хост" button)
+                     backup_host - none / lain / filebin / custom: used when the main host keeps failing
                      custom_upload_url - your own host, {name} = file name, e.g. https://example.com/upload/{name}
                      custom_upload_method - PUT or POST (file as the body) or multipart (form upload)
                      custom_upload_field - form field of the file for multipart (default file)

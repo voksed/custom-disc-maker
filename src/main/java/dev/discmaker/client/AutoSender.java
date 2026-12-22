@@ -5,10 +5,13 @@ import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.Style;
 import net.minecraft.world.item.ItemStack;
 
 import java.util.Locale;
+import java.util.Optional;
 
 /**
  * Sends the server commands by itself when a disc is ready:
@@ -59,7 +62,7 @@ public final class AutoSender {
     public static void register() {
         ClientTickEvents.END_CLIENT_TICK.register(mc -> tick());
         ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
-            if (!overlay) onChat(message.getString());
+            if (!overlay) onChat(message);
         });
     }
 
@@ -85,7 +88,8 @@ public final class AutoSender {
         mc.getConnection().sendCommand(d.downloadCommand());
         phase = Phase.WAIT_DOWNLOAD;
         deadline = System.currentTimeMillis() + DOWNLOAD_TIMEOUT_MS;
-        status = "Авто: /cd download отправлено, жду ответа сервера...";
+        status = DiscSettings.music() ? "Авто: /music upload отправлено, жду ответа сервера..."
+                : "Авто: /cd download отправлено, жду ответа сервера...";
     }
 
     public static void stop() {
@@ -125,9 +129,28 @@ public final class AutoSender {
                 || t.contains("нет разрешения") || t.contains("not allowed");
     }
 
-    private static void onChat(String text) {
+    /** The server's "[Открыть библиотеку]" button from the last upload reply, for the "2. Записать" button. */
+    public static volatile ClickEvent library;
+
+    /** The /music plugin's line: starts with its "Музыка" tag. */
+    private static boolean fromMusic(String t) {
+        int i = t.indexOf("музыка");
+        return i >= 0 && i <= 4 && !t.contains("»");
+    }
+
+    private static ClickEvent findClick(Component message) {
+        Optional<ClickEvent> e = message.visit((style, part) -> Optional.ofNullable(style.getClickEvent()), Style.EMPTY);
+        return e.orElse(null);
+    }
+
+    private static void onChat(Component message) {
+        String text = message.getString();
         if (text.startsWith("[Пластинки]")) return;
         String t = text.toLowerCase(Locale.ROOT);
+        if (DiscSettings.music()) {
+            onMusicReply(message, text, t);
+            return;
+        }
         boolean ourCommandJustSent = phase == Phase.WAIT_DOWNLOAD
                 || lastCreated != null && System.currentTimeMillis() - lastCreatedAt < CREATE_REPLY_MS;
         if (ourCommandJustSent && !t.contains("»") && (isUnknownCommand(t) || isNoPermission(t))) {
@@ -192,6 +215,48 @@ public final class AutoSender {
         if (fromPlugin && isError(t)) {
             String name = disc.title();
             stop();
+            DiscJob.notifyError(DiscError.Code.DM_503, "«" + name + "»: " + text);
+        }
+    }
+
+    /** /music upload: "Загрузка трека началась...", then "Трек X загружен в библиотеку. [Открыть библиотеку]" or a red error. */
+    private static void onMusicReply(Component message, String text, String t) {
+        if (fromMusic(t) && t.contains("в библиотек")) {
+            ClickEvent e = findClick(message);
+            if (e != null) {
+                library = e;
+                String saved = LibraryOpener.save(e);
+                if (!saved.isEmpty() && !saved.equals(DiscSettings.libraryOpener)) {
+                    DiscSettings.libraryOpener = saved;
+                    DiscSettings.save();
+                }
+            }
+        }
+        if (phase != Phase.WAIT_DOWNLOAD || disc == null) return;
+        if (!t.contains("»") && (isUnknownCommand(t) || isNoPermission(t))) {
+            stop();
+            DiscJob.notifyError(isUnknownCommand(t) ? DiscError.Code.DM_507 : DiscError.Code.DM_508, text);
+            return;
+        }
+        if (!fromMusic(t)) return;
+        if (t.contains("началась") || t.contains("started")) {
+            deadline = System.currentTimeMillis() + DOWNLOAD_TIMEOUT_MS;
+            status = "Авто: сервер скачивает трек...";
+            return;
+        }
+        String name = disc.title();
+        DiscJob.Disc d = disc;
+        stop();
+        if (t.contains("загружен в библиотек") || t.contains("uploaded")) {
+            DiscJob.deleteFromFilebin(d);
+            TrackBook.setOwner(name, DiscSettings.forClient ? TrackBook.Owner.CLIENT : TrackBook.Owner.MY);
+            notify("«" + name + "» в библиотеке. Возьмите пластинку или рог и нажмите на трек", ChatFormatting.GREEN);
+            Minecraft mc = Minecraft.getInstance();
+            ClickEvent e = library;
+            if (e != null && (mc.gui.screen() == null || mc.gui.screen() instanceof DiscMakerScreen)) {
+                mc.execute(() -> DiscMakerScreen.click(e));
+            }
+        } else {
             DiscJob.notifyError(DiscError.Code.DM_503, "«" + name + "»: " + text);
         }
     }

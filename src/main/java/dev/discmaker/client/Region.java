@@ -66,6 +66,11 @@ final class Region {
     /** The notice for the menu, or null when nothing needs saying. */
     static String notice() {
         if (!DiscSettings.proxy.isEmpty()) return null;
+        if (DiscSettings.music() && !DiscSettings.source.equals("youtube") && (youtube == Youtube.UNREACHABLE || likelyRussia())) {
+            return DiscSettings.regionNoticeHidden ? null
+                    : "YouTube здесь не работает или тормозит, поэтому песни по названию ищутся на Яндекс Музыке. "
+                    + "Ссылки на Яндекс Музыку тоже можно вставлять.";
+        }
         if (youtube == Youtube.UNREACHABLE) {
             return "⚠ YouTube не отвечает с этого компьютера. Ссылки и поиск, скорее всего, не сработают: "
                     + "загрузите файл с ПК (📁 или перетащите файл в окно) или укажите proxy в настройках (код DM-201).";

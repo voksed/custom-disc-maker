@@ -33,6 +33,7 @@ public final class DiscMakerClient implements ClientModInitializer {
         DiscSettings.load();
         DiscJob.cleanupOldTemp();
         AutoSender.register();
+        LibraryHook.register();
         KeyMappingHelper.registerKeyMapping(OPEN);
 
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {

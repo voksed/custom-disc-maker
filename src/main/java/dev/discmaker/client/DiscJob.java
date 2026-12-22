@@ -36,6 +36,7 @@ public final class DiscJob {
     public record Disc(String title, String fileName, String url, double sizeMb, int bitrate, int durationSec,
                        String server, String videoId, boolean cached, String source) {
         public String downloadCommand() {
+            if (DiscSettings.music()) return "music upload " + url + " " + title;
             return "cd download \"" + url + "\" " + fileName;
         }
 
@@ -139,6 +140,55 @@ public final class DiscJob {
         if (local != null) return fromFile(local, title, tmp, force, server, source);
         if (looksLikePath(url)) throw new DiscError(DiscError.Code.DM_601, url);
 
+        // /music downloads Yandex Music tracks itself: the mod only finds the track
+        if (DiscSettings.music()) {
+            if (Yandex.isTrackLink(url)) return yandexDisc(url, title, 0, server, source);
+            if (DiscNames.isSearch(url)) {
+                if (useYandex()) return yandexSearch(url, title, server, source);
+                if (DiscSettings.source.equals("auto")) {
+                    try {
+                        return fromYoutube(url, title, tmp, force, server, source);
+                    } catch (DiscError e) {
+                        checkCancel();
+                        DiscMakerClient.LOG.warn("YouTube failed ({}), searching Yandex Music", e.getMessage());
+                        return yandexSearch(url, title, server, source);
+                    }
+                }
+            }
+        }
+        return fromYoutube(url, title, tmp, force, server, source);
+    }
+
+    /** auto: Yandex Music when YouTube does not answer or the player is in Russia. */
+    private static boolean useYandex() throws InterruptedException {
+        if (DiscSettings.source.equals("yandex")) return true;
+        if (!DiscSettings.source.equals("auto")) return false;
+        Region.checkAsync();
+        for (int i = 0; i < 40 && (Region.youtube == Region.Youtube.CHECKING || Region.youtube == Region.Youtube.UNKNOWN); i++) {
+            checkCancel();
+            stage = "Проверяю, работает ли YouTube...";
+            Thread.sleep(500);
+        }
+        return Region.youtube == Region.Youtube.UNREACHABLE || Region.likelyRussia();
+    }
+
+    private static Disc yandexSearch(String query, String title, String server, String source) throws Exception {
+        stage = "[1/2] Ищу на Яндекс Музыке: " + query;
+        progress = -1;
+        Yandex.Track t = Yandex.search(query);
+        if (t == null) throw new DiscError(DiscError.Code.DM_206, "«" + query + "» на Яндекс Музыке");
+        found = t.name() + " (Яндекс Музыка)";
+        return yandexDisc(t.link(), title, t.durationSec(), server, source);
+    }
+
+    /** No file: the plugin downloads the track by its Yandex Music link. */
+    private static Disc yandexDisc(String link, String title, int durationSec, String server, String source) {
+        stage = "[2/2] Трек найден, отправляю серверу";
+        return new Disc(title, "yandex-" + Yandex.trackId(link), link, 0, 0, durationSec, server, null, false, source);
+    }
+
+    private static Disc fromYoutube(String url, String title, Path tmp, boolean force, String server, String source)
+            throws Exception {
         // a song the server already has: nothing to download or upload
         Disc cached = force ? null : fromLibrary(server, DiscNames.youtubeId(url), title, source);
         if (cached != null) return cached;
@@ -258,6 +308,8 @@ public final class DiscJob {
     }
 
     private static Disc fromLibrary(String server, String videoId, String title, String source) {
+        // the /music plugin keeps its own library: a song is uploaded again only when ordered again
+        if (DiscSettings.music()) return null;
         Library.Entry e = Library.get(server, videoId);
         if (e == null) return null;
         return new Disc(title, e.fileName(), e.url(), e.sizeMb(), e.bitrate(), e.durationSec(), server, videoId, true,
