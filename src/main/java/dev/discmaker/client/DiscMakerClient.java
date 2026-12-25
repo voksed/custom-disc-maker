@@ -22,6 +22,8 @@ import static net.fabricmc.fabric.api.client.command.v2.ClientCommands.literal;
  */
 public final class DiscMakerClient implements ClientModInitializer {
 
+    private static volatile java.util.function.Supplier<net.minecraft.client.gui.screens.Screen> openLater;
+
     public static final Logger LOG = LoggerFactory.getLogger("DiscMaker");
 
     private static final KeyMapping.Category CATEGORY =
@@ -40,16 +42,39 @@ public final class DiscMakerClient implements ClientModInitializer {
             while (OPEN.consumeClick()) {
                 if (mc.player != null && mc.gui.screen() == null) mc.gui.setScreen(new DiscMakerScreen());
             }
+            // a screen asked for by a chat command: opened after the chat has closed
+            if (openLater != null && mc.player != null
+                    && (mc.gui.screen() == null || mc.gui.screen() instanceof net.minecraft.client.gui.screens.ChatScreen)) {
+                java.util.function.Supplier<net.minecraft.client.gui.screens.Screen> s = openLater;
+                openLater = null;
+                net.minecraft.client.gui.screens.Screen screen = s.get();
+                if (screen != null) mc.gui.setScreen(screen);
+            }
         });
 
         ClientCommandRegistrationCallback.EVENT.register((d, ctx) -> d.register(literal("discmaker")
+                // for keyboards without a numpad: the menu opens by a command too
                 .executes(c -> {
+                    openLater = DiscMakerScreen::new;
+                    return 1;
+                })
+                .then(literal("library").executes(c -> {
+                    openLater = () -> {
+                        if (!DiscMakerScreen.openLibraryNow()) {
+                            c.getSource().sendError(Component.literal(
+                                    "Сначала загрузите один трек через меню — после этого библиотека откроется"));
+                        }
+                        return null;
+                    };
+                    return 1;
+                }))
+                .then(literal("help").executes(c -> {
                     c.getSource().sendFeedback(Component.literal(
-                            "Custom Disc Maker: Нум 9 — меню. Настройки: config/discmaker/settings.properties, "
+                            "Custom Disc Maker: Нум 9 или /discmaker — меню, /discmaker library — библиотека. Настройки: config/discmaker/settings.properties, "
                                     + "/discmaker reload — перечитать, /discmaker errors — коды ошибок")
                             .withStyle(ChatFormatting.GOLD));
                     return 1;
-                })
+                }))
                 .then(literal("errors").executes(c -> {
                     StringBuilder b = new StringBuilder("Коды ошибок Custom Disc Maker (подробно: /discmaker error DM-201):");
                     for (DiscError.Code code : DiscError.Code.values()) b.append("\n").append(code.id()).append(" — ").append(code.title);

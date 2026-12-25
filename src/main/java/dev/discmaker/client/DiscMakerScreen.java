@@ -229,13 +229,16 @@ public class DiscMakerScreen extends Screen {
     }
 
     private void openLibrary() {
+        if (!openLibraryNow()) flash("Загрузите один трек — после этого кнопка «Библиотека» заработает");
+    }
+
+    /** Asks the server for the library window; false when the mod does not know how yet. */
+    static boolean openLibraryNow() {
         net.minecraft.network.chat.ClickEvent e = AutoSender.library != null ? AutoSender.library
                 : LibraryOpener.load(DiscSettings.libraryOpener);
-        if (e == null) {
-            flash("Загрузите один трек — после этого кнопка «Библиотека» заработает");
-            return;
-        }
+        if (e == null) return false;
         click(e);
+        return true;
     }
 
     private static Component autoLabel() {

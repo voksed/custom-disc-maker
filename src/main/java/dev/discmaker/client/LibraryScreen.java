@@ -29,7 +29,11 @@ final class LibraryScreen extends Screen {
     private static final int ROW = 22;
     private static final int LIST_TOP = 62;
 
-    private static TrackBook.Owner tab = TrackBook.Owner.MY;
+    /** Sidebar choice: ALL, "" (no folder) or a folder name. */
+    private static final String ALL = "\u0000all";
+    private static final int SIDE = 118;
+    private static String folderSel = ALL;
+    private static int folderScroll;
     private static String query = "";
     private static int scroll;
     private static int copies = 1;
@@ -45,7 +49,7 @@ final class LibraryScreen extends Screen {
     }
 
     private int panelW() {
-        return Math.min(440, width - 16);
+        return Math.min(500, width - 16);
     }
 
     private int x0() {
@@ -54,6 +58,23 @@ final class LibraryScreen extends Screen {
 
     private int rows() {
         return Math.max(1, (height - LIST_TOP - 52) / ROW);
+    }
+
+    private int listX() {
+        return x0() + SIDE + 6;
+    }
+
+    private int listW() {
+        return panelW() - SIDE - 6;
+    }
+
+    /** Folder buttons that fit in the sidebar above its tool row. */
+    private int folderRows() {
+        return Math.max(1, (height - 52 - 24 - 44) / ROW);
+    }
+
+    private static boolean in(LibraryHook.Track t, String sel) {
+        return sel.equals(ALL) || TrackBook.folder(t.name()).equalsIgnoreCase(sel);
     }
 
     /** Presses a button of the server's window. */
@@ -85,22 +106,17 @@ final class LibraryScreen extends Screen {
         boolean searchFocused = getFocused() == search;
         clearWidgets();
         LibraryHook.Library lib = LibraryHook.current;
-        int x = x0(), w = panelW();
         if (lib == null) {
+            int x = x0(), w = panelW();
             addRenderableWidget(Button.builder(Component.literal("Закрыть"), b -> onClose()).bounds(x, height - 26, w, 20).build());
             return;
         }
 
-        int my = 0, client = 0;
-        for (LibraryHook.Track t : lib.tracks()) {
-            if (TrackBook.owner(t.name()) == TrackBook.Owner.CLIENT) client++;
-            else my++;
-        }
-        addRenderableWidget(tabButton("Моё (" + my + ")", TrackBook.Owner.MY, x, 100));
-        addRenderableWidget(tabButton("Клиенты (" + client + ")", TrackBook.Owner.CLIENT, x + 104, 110));
-        search.setX(x + 218);
+        int x = listX(), w = listW();
+        sidebar(lib);
+        search.setX(x);
         search.setY(21);
-        search.setWidth(w - 218 - 48);
+        search.setWidth(w - 48);
         addRenderableWidget(search);
         if (searchFocused) setFocused(search);
         int blanks = LibraryHook.blanksInHotbar();
@@ -115,7 +131,7 @@ final class LibraryScreen extends Screen {
         shown.clear();
         String q = query.trim().toLowerCase(Locale.ROOT);
         for (LibraryHook.Track t : lib.tracks()) {
-            if (TrackBook.owner(t.name()) != tab) continue;
+            if (!in(t, folderSel)) continue;
             if (!q.isEmpty() && !t.name().toLowerCase(Locale.ROOT).contains(q)) continue;
             shown.add(t);
         }
@@ -124,18 +140,20 @@ final class LibraryScreen extends Screen {
             LibraryHook.Track t = shown.get(scroll + i);
             int y = LIST_TOP + i * ROW;
             int n = TrackBook.written(t.name());
-            addRenderableWidget(Button.builder(Component.literal("♪ " + t.name() + (n > 0 ? "  ·  " + n + " шт." : "")),
+            String f = TrackBook.folder(t.name());
+            String label = "♪ " + t.name() + (n > 0 ? "  ·  " + n + " шт." : "");
+            addRenderableWidget(Button.builder(folderSel.equals(ALL) && !f.isEmpty()
+                                    ? Component.literal(label).append(Component.literal("  [" + f + "]").withStyle(ChatFormatting.DARK_GRAY))
+                                    : Component.literal(label),
                             b -> write(t))
                     .bounds(x, y, w - 48, 20)
                     .tooltip(Tooltip.create(Component.literal("Записать на пластинку или рог"
-                            + (copies > 1 ? " — " + copies + " шт. подряд" : "") + "\nЗаписано всего: " + n)))
+                            + (copies > 1 ? " — " + copies + " шт. подряд" : "") + "\nЗаписано всего: " + n
+                            + "\nПапка: " + (f.isEmpty() ? "нет" : f))))
                     .build());
-            boolean toClient = tab == TrackBook.Owner.MY;
-            addRenderableWidget(Button.builder(Component.literal(toClient ? "→" : "←"), b -> {
-                        TrackBook.setOwner(t.name(), toClient ? TrackBook.Owner.CLIENT : TrackBook.Owner.MY);
-                        rebuild();
-                    }).bounds(x + w - 44, y, 20, 20)
-                    .tooltip(Tooltip.create(Component.literal(toClient ? "Перенести в «Клиенты»" : "Перенести в «Моё»")))
+            addRenderableWidget(Button.builder(Component.literal("→"), b -> minecraft.gui.setScreen(new FolderPickScreen(this, t.name())))
+                    .bounds(x + w - 44, y, 20, 20)
+                    .tooltip(Tooltip.create(Component.literal("Перенести в папку")))
                     .build());
             addRenderableWidget(Button.builder(Component.literal("✘").withStyle(ChatFormatting.RED), b -> askDelete(t))
                     .bounds(x + w - 20, y, 20, 20)
@@ -154,6 +172,8 @@ final class LibraryScreen extends Screen {
         bottom.add(Button.builder(Component.literal("Окно сервера"), b -> LibraryHook.openOriginal())
                 .tooltip(Tooltip.create(Component.literal("Показать обычное окно библиотеки"))).build());
         bottom.add(Button.builder(Component.literal("Закрыть"), b -> onClose()).build());
+        x = x0();
+        w = panelW();
         int bw = (w - 4 * (bottom.size() - 1)) / bottom.size();
         for (int i = 0; i < bottom.size(); i++) {
             Button b = bottom.get(i);
@@ -164,14 +184,78 @@ final class LibraryScreen extends Screen {
         }
     }
 
-    private Button tabButton(String text, TrackBook.Owner owner, int x, int w) {
-        Button b = Button.builder(Component.literal(text).withStyle(tab == owner ? ChatFormatting.YELLOW : ChatFormatting.GRAY), btn -> {
-            tab = owner;
-            scroll = 0;
-            rebuild();
-        }).bounds(x, 20, w, 20).build();
-        b.active = tab != owner;
-        return b;
+    private void sidebar(LibraryHook.Library lib) {
+        int x = x0();
+        List<String> folders = TrackBook.folders();
+        if (!folderSel.equals(ALL) && !folderSel.isEmpty() && folders.stream().noneMatch(folderSel::equalsIgnoreCase)) folderSel = ALL;
+        List<String> items = new ArrayList<>();
+        items.add(ALL);
+        items.add("");
+        items.addAll(folders);
+        int fit = folderRows();
+        folderScroll = Math.clamp(folderScroll, 0, Math.max(0, items.size() - fit));
+        for (int i = 0; i < fit && folderScroll + i < items.size(); i++) {
+            String f = items.get(folderScroll + i);
+            int n = 0;
+            for (LibraryHook.Track t : lib.tracks()) if (in(t, f)) n++;
+            String name = f.equals(ALL) ? "Все" : f.isEmpty() ? "Без папки" : "▸ " + f;
+            boolean sel = f.equalsIgnoreCase(folderSel);
+            Button b = Button.builder(Component.literal(name + " (" + n + ")")
+                            .withStyle(sel ? ChatFormatting.YELLOW : f.equals(ALL) || f.isEmpty() ? ChatFormatting.GRAY : ChatFormatting.WHITE),
+                    btn -> {
+                        folderSel = f;
+                        scroll = 0;
+                        rebuild();
+                    }).bounds(x, 20 + i * ROW, SIDE, 20).build();
+            b.active = !sel;
+            addRenderableWidget(b);
+        }
+        int ty = height - 52 - 22;
+        addRenderableWidget(Button.builder(Component.literal("+ Папка"), b -> minecraft.gui.setScreen(new NameScreen(this,
+                        "Новая папка", "", name -> {
+                            String f = TrackBook.addFolder(name);
+                            if (!f.isEmpty()) folderSel = f;
+                        })))
+                .bounds(x, ty - 22, SIDE, 20)
+                .tooltip(Tooltip.create(Component.literal("Папка или альбом. Хранится только у тебя на ПК, на сервер не влияет")))
+                .build());
+        boolean own = !folderSel.equals(ALL) && !folderSel.isEmpty();
+        int bw = (SIDE - 6) / 4;
+        Button[] tools = {
+                Button.builder(Component.literal("✎"), b -> minecraft.gui.setScreen(new NameScreen(this,
+                                "Переименовать папку", folderSel, name -> folderSel = TrackBook.renameFolder(folderSel, name))))
+                        .tooltip(Tooltip.create(Component.literal("Переименовать папку"))).build(),
+                Button.builder(Component.literal("▲"), b -> {
+                    TrackBook.moveFolder(folderSel, -1);
+                    rebuild();
+                }).tooltip(Tooltip.create(Component.literal("Папку выше"))).build(),
+                Button.builder(Component.literal("▼"), b -> {
+                    TrackBook.moveFolder(folderSel, 1);
+                    rebuild();
+                }).tooltip(Tooltip.create(Component.literal("Папку ниже"))).build(),
+                Button.builder(Component.literal("✘").withStyle(ChatFormatting.RED), b -> askDeleteFolder())
+                        .tooltip(Tooltip.create(Component.literal("Удалить папку. Треки останутся, просто без папки"))).build()
+        };
+        for (int i = 0; i < tools.length; i++) {
+            tools[i].setX(x + i * (bw + 2));
+            tools[i].setY(ty);
+            tools[i].setWidth(bw);
+            tools[i].active = own;
+            addRenderableWidget(tools[i]);
+        }
+    }
+
+    private void askDeleteFolder() {
+        String f = folderSel;
+        minecraft.gui.setScreen(new ConfirmScreen(yes -> {
+            if (yes) {
+                TrackBook.removeFolder(f);
+                folderSel = ALL;
+            }
+            minecraft.gui.setScreen(this);
+        }, Component.literal("Удалить папку «" + f + "»?"),
+                Component.literal("Треки из неё не удалятся — они будут в «Без папки»."),
+                Component.literal("Удалить"), Component.literal("Отмена")));
     }
 
     private void write(LibraryHook.Track t) {
@@ -220,6 +304,12 @@ final class LibraryScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double mx, double my, double h, double v) {
+        if (mx < listX() - 3) {
+            int before = folderScroll;
+            folderScroll = Math.max(0, folderScroll - (int) Math.signum(v));
+            if (folderScroll != before) rebuild();
+            return true;
+        }
         int before = scroll;
         scroll = Math.clamp(scroll - (int) Math.signum(v), 0, Math.max(0, shown.size() - rows()));
         if (scroll != before) rebuild();
@@ -251,15 +341,15 @@ final class LibraryScreen extends Screen {
                     : "Положите в хотбар пустую пластинку или козий рог";
             color = ready ? 0xFF909090 : 0xFFFFAA33;
         }
-        g.centeredText(font, status, width / 2, 47, color);
+        g.centeredText(font, font.plainSubstrByWidth(status, listW()), listX() + listW() / 2, 47, color);
         if (lib != null && shown.isEmpty()) {
-            g.centeredText(font, query.isBlank() ? (tab == TrackBook.Owner.MY ? "Здесь пока пусто"
-                            : "Здесь пока пусто. Стрелка → у трека переносит его сюда")
-                    : "Ничего не найдено", width / 2, LIST_TOP + 20, 0xFF909090);
+            g.centeredText(font, query.isBlank() ? (folderSel.equals(ALL) ? "Здесь пока пусто"
+                            : "Пусто. Стрелка → у трека переносит его в папку")
+                    : "Ничего не найдено", listX() + listW() / 2, LIST_TOP + 20, 0xFF909090);
         }
         if (shown.size() > rows()) {
             g.text(font, (scroll + 1) + "–" + Math.min(shown.size(), scroll + rows()) + " из " + shown.size()
-                    + " (колесо мыши)", x, height - 38, 0xFF707070);
+                    + " (колесо мыши)", listX(), height - 38, 0xFF707070);
         }
     }
 
